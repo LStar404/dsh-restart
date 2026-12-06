@@ -71,25 +71,26 @@ check('describeRequestShape reports what arrived', (() => {
 	return shape.host === '127.0.0.1:50457' && shape.origin === null && shape.cookie === true
 })())
 
-// ── 重启脚本内容 ───────────────────────────────────────────────────────────
-const script = mod.windowsRestartScript({
+// ── 重启脚本内容（VBScript，由 wscript 执行：GUI 宿主，没有控制台）────────
+const script = mod.windowsRestartVbs({
 	shellPid: 111,
 	selfPid: 222,
 	exe: 'D:\\dsh\\DeepSeek Harness.exe',
 	cwd: 'D:\\dsh',
 	logFile: 'C:\\Temp\\dsh-restart\\restart.log',
 })
-const iShell = script.indexOf('taskkill /PID 111 /T /F')
-const iSelf = script.indexOf('Stop-Process -Id 222')
-const iLaunch = script.indexOf("Start-Process -FilePath 'D:\\dsh\\DeepSeek Harness.exe'")
-check('script kills the electron tree before self', iShell > -1 && iSelf > iShell)
-check('script relaunches the exe', iLaunch > iSelf)
-check('relaunch goes through explorer (no console inheritance)', script.includes("Start-Process -FilePath 'explorer.exe'"))
-check('script logs to file', script.includes('restart.log'))
-check('script removes its scheduled task', script.includes("schtasks /delete /tn 'DSHRestartHelper'"))
+const iShell = script.indexOf('taskkill /PID " & SHELL_PID & " /T /F')
+const iSelf = script.indexOf('taskkill /PID " & SELF_PID')
+const iLaunch = script.indexOf('sh.Run """" & EXE & """", 1, False')
+check('vbs kills the electron tree before self', iShell > -1 && iSelf > iShell)
+check('vbs relaunches the exe', iLaunch > iSelf)
+check('vbs logs to file', script.includes('restart.log') && script.includes('Sub Note'))
+check('vbs removes its scheduled task', script.includes('schtasks /delete /tn'))
+check('vbs is a valid vbs skeleton', script.startsWith('Option Explicit'))
 
-// ── 调度：计划任务优先，失败退回 detached ─────────────────────────────────
+// ── 调度：计划任务（wscript 动作）优先，失败退回 detached wscript ─────────
 const calls = []
+const written = []
 const fakeSpawnSync = (file, args) => {
 	calls.push({ file, args })
 	return { status: args[0] === '/create' || args[0] === '/run' ? 0 : 1 }
@@ -106,11 +107,13 @@ const viaTask = mod.scheduleDesktopRestart({
 	platform: 'win32',
 	spawnImpl: fakeSpawn,
 	spawnSyncImpl: fakeSpawnSync,
-	writeFile: () => {},
+	writeFile: (...args) => written.push(args),
 	mkdir: () => {},
 })
-check('schedules through schtasks first', viaTask.ok === true && viaTask.via === 'schtasks')
+check('schedules through schtasks first', viaTask.ok === true && viaTask.via === 'schtasks+wscript')
 check('creates then runs the task', calls.some((c) => c.args?.[0] === '/create') && calls.some((c) => c.args?.[0] === '/run'))
+check('task action is wscript, not powershell', calls.some((c) => c.args?.[0] === '/create' && c.args.some((a) => String(a).startsWith('wscript.exe'))) && !calls.some((c) => c.args?.some((a) => String(a).includes('powershell'))))
+check('helper script written as utf16le with BOM', written[0]?.[2] === 'utf16le' && String(written[0]?.[1]).startsWith('\uFEFF'))
 
 const calls2 = []
 const fallback = mod.scheduleDesktopRestart({
@@ -127,7 +130,7 @@ const fallback = mod.scheduleDesktopRestart({
 	writeFile: () => {},
 	mkdir: () => {},
 })
-check('falls back to detached powershell', fallback.ok === true && fallback.via === 'detached' && calls2[0]?.options?.detached === true && calls2[0]?.options?.windowsHide === true)
+check('falls back to detached wscript', fallback.ok === true && fallback.via === 'detached-wscript' && calls2[0]?.file === 'wscript.exe' && calls2[0]?.options?.detached === true && calls2[0]?.options?.windowsHide === true)
 
 // ── 路由 ───────────────────────────────────────────────────────────────────
 let handler = null

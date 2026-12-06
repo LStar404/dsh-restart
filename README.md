@@ -29,15 +29,15 @@ DSH Desktop 是「Electron 壳 + host 子进程」结构：插件树、`profile`
 1. 结束 Electron 壳主进程（`Stop-Process -Force`）；
 2. 结束本 host 进程（壳死后它可能变成孤儿）；
 3. 等壳真的退出（按 PID 轮询，最多约 5 秒）；
-4. 用 **`explorer.exe`** 重新拉起同一个 `DeepSeek Harness.exe`（见下）；
+4. 用 **`wscript.exe`** 执行一个 VBScript 助手，由助手重新拉起同一个 `DeepSeek Harness.exe`（见下）；
 5. 写日志到 `%TEMP%\dsh-restart\restart.log`，最后删掉自己那个计划任务。
 
-> **为什么必须经 `explorer.exe` 拉起**：助手自己跑在 PowerShell 里，带着一个控制台句柄。
-> 若直接 `Start-Process <exe>`，Windows 会把那个控制台交给新进程，于是 DSH 的 stdout
-> （包含 host 的 `dsh web: http://127.0.0.1:<port>/?token=…` 横幅）会弹出一个黑框——
-> 那个黑框关掉就等于杀掉应用。`explorer.exe` 是 GUI 进程、没有控制台，由它 ShellExecute
-> 拉起 exe，就不会把控制台传下去。同理：**不要从 cmd / PowerShell 里启动 DSH**，
-> 也会得到这样一个黑框。
+> **为什么是 wscript 而不是 PowerShell**：`powershell.exe` 是 console 子系统（PE
+> Subsystem=3），由计划任务启动时 Windows 仍会给它分配一个控制台，重启瞬间会闪一下黑框；
+> 而且这个控制台会传给新拉起的 DSH，**关掉这个黑框就等于杀掉应用**。`wscript.exe` 是
+> GUI 子系统（Subsystem=2），从根上没有控制台，它 `Shell.Run` 拉起的 exe 也拿不到。
+>
+> 同理：**不要从 cmd / PowerShell 里启动 DSH**，会得到同样一个黑框。
 
 > 为什么不在插件里直接 `app.relaunch()`：插件跑在 host 子进程里，够不到 Electron 的
 > `app` 对象，壳也没有给插件开「请重启」的 IPC（插件市场 `dshmarket` 因此在桌面模式
