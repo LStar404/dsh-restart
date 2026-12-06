@@ -22,18 +22,44 @@ DSH Desktop 是「Electron 壳 + host 子进程」结构：插件树、`profile`
 | host 半 | 注册 `/dsh-restart/status`、`/dsh-restart/restart` 两条路由，只用**本机回环 + 同源 + `confirm:true`** 三个条件都满足的请求才执行 |
 | client 半 | 在对话框工具行左端（`conversation.input.left`）加一个「重启」按钮，点击二次确认后调用上面的接口 |
 
-重启动作由一个 detached 的 PowerShell 助手完成，顺序是：
+重启动作由一个 **Windows 计划任务** 里的 PowerShell 脚本完成（不是普通子进程——Electron/Chromium
+的子进程在 Job Object 里，主进程一退出就可能连带被杀，那个「准备重新拉起」的助手还没跑就没了）。
+顺序是：
 
 1. 结束 Electron 壳主进程（`Stop-Process -Force`）；
 2. 结束本 host 进程（壳死后它可能变成孤儿）；
-3. 等约 1.5 秒让端口与文件句柄释放；
-4. 用 `Start-Process` 重新拉起同一个 `DeepSeek Harness.exe`。
+3. 等壳真的退出（按 PID 轮询，最多约 5 秒）；
+4. `Start-Process` 重新拉起同一个 `DeepSeek Harness.exe`；
+5. 写日志到 `%TEMP%\dsh-restart\restart.log`，最后删掉自己那个计划任务。
 
 > 为什么不在插件里直接 `app.relaunch()`：插件跑在 host 子进程里，够不到 Electron 的
 > `app` 对象，壳也没有给插件开「请重启」的 IPC（插件市场 `dshmarket` 因此在桌面模式
 > 强制 `allowRestart: false`，注释写明 *the shell remains responsible for restart*）。
 
 `dsh web`（命令行版）下也支持：插件会用同一个 node 入口 detached 重新拉起自己。
+
+## 鉴权
+
+`POST /dsh-restart/restart` 只接受本机回环请求，且必须满足其一：
+
+- **浏览器同源**：`Origin` 与 `Host` 一致（http/https）；
+- **桌面转发形态**：桌面壳把请求转发给内部 host 时会剥掉 `Host` 与 `Origin`，
+  所以「回环对端 + 无 Host + 无 Origin」也算可信——浏览器请求必然带 `Host`，
+  伪造不了。
+
+任何带 `X-Forwarded-For` / `Forwarded` / `X-Real-IP` 的请求都视为经过代理，一律拒绝；
+还要求显式 `{"confirm":true}`，同一时刻只允许一个重启（重复请求 409）。
+
+## 出问题怎么查
+
+`GET http://127.0.0.1:<port>/dsh-restart/log` 返回最近 60 行重启日志，或直接看
+`%TEMP%\dsh-restart\restart.log`。常见情况：
+
+| 日志 | 含义 |
+| --- | --- |
+| `launch failed: ...` | 拉不起来，通常是 exe 路径或权限问题 |
+| 有 `launch issued` 但窗口没回来 | 新实例启动失败，看 `%TEMP%` 下 DSH 自己的日志 |
+| 日志里有乱码或直接没有日志 | 旧版本插件；升级到 1.1.0+（脚本写 UTF-8 BOM，避免 PowerShell 5.1 按 ANSI 解码把换行吃掉） |
 
 ## 安装
 
@@ -63,11 +89,13 @@ dsh plugin --profile desktop add github:LStar404/dsh-restart
 ## 测试
 
 ```bash
-node test/selftest.mjs
+node test/selftest.mjs      # 25 项：鉴权矩阵、脚本内容、调度分支、路由
+node test/rehearsal.mjs     # Windows 端到端演练：假进程 + notepad，真跑一次计划任务
 ```
 
-离线自测，不触发真实重启：校验命令生成顺序、「先生壳后自杀再拉起」、detached 调度，
-以及三条路由的鉴权（回环 / 同源 / `confirm:true`）。CI 在 Node 20 与 22 上跑同一份测试。
+`selftest` 不触发重启。`rehearsal` 会短暂启动一个 `notepad` 当「新实例」，验证
+「杀 → 等 → 拉起 → 写日志 → 自删任务」整条链路，跑完自动清理。CI 只跑 `selftest`
+（Ubuntu）。
 
 ## License
 

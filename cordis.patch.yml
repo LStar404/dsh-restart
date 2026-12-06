@@ -5,3 +5,6 @@
 - insert:
     - id: dsh-restart
       name: dsh-restart
+      config:
+        # 仅用于让 loader 重新挂载这一行（改插件代码后触发热重载）；无实际语义。
+        reloadProbe: 2
