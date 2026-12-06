@@ -84,6 +84,7 @@ const iSelf = script.indexOf('Stop-Process -Id 222')
 const iLaunch = script.indexOf("Start-Process -FilePath 'D:\\dsh\\DeepSeek Harness.exe'")
 check('script kills the electron tree before self', iShell > -1 && iSelf > iShell)
 check('script relaunches the exe', iLaunch > iSelf)
+check('relaunch goes through explorer (no console inheritance)', script.includes("Start-Process -FilePath 'explorer.exe'"))
 check('script logs to file', script.includes('restart.log'))
 check('script removes its scheduled task', script.includes("schtasks /delete /tn 'DSHRestartHelper'"))
 

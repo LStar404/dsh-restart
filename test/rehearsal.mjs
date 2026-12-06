@@ -62,6 +62,15 @@ console.log('dummy host killed:', alive(selfDummy.pid) === false ? 'PASS' : 'FAI
 const notepads = execFileSync('powershell.exe', ['-NoProfile', '-Command', "@(Get-Process notepad -ErrorAction SilentlyContinue).Count"], { encoding: 'utf8' }).trim()
 console.log('notepad launched (count):', notepads, Number(notepads) > 0 ? 'PASS' : 'FAIL')
 
+// 关键断言：新进程必须由 explorer.exe 拉起（GUI 宿主、无控制台），
+// 否则 DSH 会继承脚本的控制台，重启时闪一个黑框。
+const parentName = execFileSync(
+	'powershell.exe',
+	['-NoProfile', '-Command', "$p = Get-Process notepad -ErrorAction SilentlyContinue | Select-Object -First 1; if ($p) { (Get-Process -Id (Get-CimInstance Win32_Process -Filter ('ProcessId=' + $p.Id)).ParentProcessId).ProcessName }"],
+	{ encoding: 'utf8' },
+).trim()
+console.log('launcher of the new instance:', parentName, /explorer/i.test(parentName) ? 'PASS' : 'FAIL')
+
 let taskGone = false
 try {
 	execFileSync('schtasks.exe', ['/query', '/tn', task], { stdio: 'ignore' })
