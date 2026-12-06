@@ -1,5 +1,7 @@
 # dsh-restart
 
+[![CI](https://github.com/LStar404/dsh-restart/actions/workflows/ci.yml/badge.svg)](https://github.com/LStar404/dsh-restart/actions/workflows/ci.yml)
+
 给 **DeepSeek Harness 桌面版**补一个「重启」按钮的插件。
 
 ## 为什么需要它
@@ -57,6 +59,15 @@ dsh plugin --profile desktop add github:LStar404/dsh-restart
 ## 卸载
 
 在插件页关闭或删除即可；卸载后重启入口随之消失，不会残留服务。
+
+## 测试
+
+```bash
+node test/selftest.mjs
+```
+
+离线自测，不触发真实重启：校验命令生成顺序、「先生壳后自杀再拉起」、detached 调度，
+以及三条路由的鉴权（回环 / 同源 / `confirm:true`）。CI 在 Node 20 与 22 上跑同一份测试。
 
 ## License
 
