@@ -39,10 +39,13 @@ function fakeRequest({ method = 'GET', url = '/', origin, host, remoteAddress = 
 	return request
 }
 
-// ── 鉴权矩阵：桌面转发形态必须放行，跨站/代理/远程必须拒绝 ────────────────
-const desktopShape = fakeRequest({ remoteAddress: '127.0.0.1' })
-check('desktop forwarded shape accepted', mod.trustedRestartRequest(desktopShape) === true)
-check('isDesktopForwarded true for headerless loopback', mod.isDesktopForwarded(desktopShape) === true)
+// ── 鉴权矩阵 ───────────────────────────────────────────────────────────────
+// 桌面代理的真实形态：Host 被 fetch 补回、Origin/sec-fetch-site 被删、带 cookie。
+const desktopProxyShape = fakeRequest({ remoteAddress: '127.0.0.1', host: '127.0.0.1:50457', headers: { cookie: 'dsh=1' } })
+check('desktop proxy shape (Host, no Origin) accepted', mod.trustedRestartRequest(desktopProxyShape) === true)
+
+const headerless = fakeRequest({ remoteAddress: '127.0.0.1' })
+check('headerless loopback accepted', mod.trustedRestartRequest(headerless) === true)
 
 const browserSameOrigin = fakeRequest({ remoteAddress: '127.0.0.1', origin: 'http://127.0.0.1:3080', host: '127.0.0.1:3080' })
 check('same-origin browser accepted', mod.trustedRestartRequest(browserSameOrigin) === true)
@@ -53,11 +56,20 @@ check('cross-site origin refused', mod.trustedRestartRequest(crossSite) === fals
 const appOrigin = fakeRequest({ remoteAddress: '127.0.0.1', origin: 'dsh-app://app', host: 'dsh-app' })
 check('dsh-app origin refused (scheme not http)', mod.trustedRestartRequest(appOrigin) === false)
 
+const crossSiteFetch = fakeRequest({ remoteAddress: '127.0.0.1', host: '127.0.0.1:50457', headers: { 'sec-fetch-site': 'cross-site' } })
+check('sec-fetch-site cross-site refused even without Origin', mod.trustedRestartRequest(crossSiteFetch) === false)
+
 const proxied = fakeRequest({ remoteAddress: '127.0.0.1', headers: { 'x-forwarded-for': '1.2.3.4' } })
 check('proxied request refused', mod.trustedRestartRequest(proxied) === false)
 
 const remotePeer = fakeRequest({ remoteAddress: '10.0.0.9' })
 check('remote peer refused', mod.trustedRestartRequest(remotePeer) === false)
+
+check('rejectReason names the cause', mod.rejectReason(crossSite).includes('origin') && mod.rejectReason(remotePeer).includes('loopback'))
+check('describeRequestShape reports what arrived', (() => {
+	const shape = mod.describeRequestShape(desktopProxyShape)
+	return shape.host === '127.0.0.1:50457' && shape.origin === null && shape.cookie === true
+})())
 
 // ── 重启脚本内容 ───────────────────────────────────────────────────────────
 const script = mod.windowsRestartScript({
@@ -67,10 +79,10 @@ const script = mod.windowsRestartScript({
 	cwd: 'D:\\dsh',
 	logFile: 'C:\\Temp\\dsh-restart\\restart.log',
 })
-const iShell = script.indexOf('Stop-Process -Id 111')
+const iShell = script.indexOf('taskkill /PID 111 /T /F')
 const iSelf = script.indexOf('Stop-Process -Id 222')
 const iLaunch = script.indexOf("Start-Process -FilePath 'D:\\dsh\\DeepSeek Harness.exe'")
-check('script kills shell before self', iShell > -1 && iSelf > iShell)
+check('script kills the electron tree before self', iShell > -1 && iSelf > iShell)
 check('script relaunches the exe', iLaunch > iSelf)
 check('script logs to file', script.includes('restart.log'))
 check('script removes its scheduled task', script.includes("schtasks /delete /tn 'DSHRestartHelper'"))

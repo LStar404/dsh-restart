@@ -40,15 +40,33 @@ DSH Desktop 是「Electron 壳 + host 子进程」结构：插件树、`profile`
 
 ## 鉴权
 
-`POST /dsh-restart/restart` 只接受本机回环请求，且必须满足其一：
+`POST /dsh-restart/restart` 只接受本机回环请求，并且：
 
-- **浏览器同源**：`Origin` 与 `Host` 一致（http/https）；
-- **桌面转发形态**：桌面壳把请求转发给内部 host 时会剥掉 `Host` 与 `Origin`，
-  所以「回环对端 + 无 Host + 无 Origin」也算可信——浏览器请求必然带 `Host`，
-  伪造不了。
+- 不能带 `X-Forwarded-For` / `Forwarded` / `X-Real-IP`（经过代理一律拒绝）；
+- `sec-fetch-site: cross-site` 直接拒绝；
+- **`Origin` 缺失 → 放行**（桌面壳的 HTTP 代理会删掉 `Origin`，而浏览器发起的跨站
+  POST 一定带 `Origin`，所以这个方向伪造不了）；
+- `Origin` 存在时，必须与 `Host` 同为 http(s) 且同权威。
 
-任何带 `X-Forwarded-For` / `Forwarded` / `X-Real-IP` 的请求都视为经过代理，一律拒绝；
 还要求显式 `{"confirm":true}`，同一时刻只允许一个重启（重复请求 409）。
+
+> 上一版要求「`Host` 与 `Origin` 都缺失」才放行，结果一直 403：桌面代理删了 `Origin`，
+> 但 `fetch()` 会按 URL 把 `Host` 补回来，到达 host 的真实形态是「有 `Host`、无 `Origin`」。
+
+## 诊断
+
+| 接口 | 用途 |
+| --- | --- |
+| `GET /dsh-restart/status` | 运行模式、pid/ppid、exe、是否正在重启、`lastResult`、`lastReject`（含被拒请求的头部形态） |
+| `GET /dsh-restart/log` | 最近 60 行重启日志 |
+| `GET /dsh-restart/whoami` | 回显这次请求的 `Host` / `Origin` / `sec-fetch-site` / 是否有 cookie |
+
+被拒时 `/status` 的 `lastReject` 会记录原因与形态，例如：
+
+```json
+{"lastReject":{"reason":"origin-and-host-are-not-same-authority",
+ "shape":{"host":"127.0.0.1:50457","origin":"https://evil.example","cookie":true}}}
+```
 
 ## 出问题怎么查
 
