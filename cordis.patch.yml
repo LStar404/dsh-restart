@@ -1,0 +1,7 @@
+# dsh-restart —— DSH bundle patch
+#
+# 安装后自动挂载：host 半注册 /dsh-restart/* 路由，client 半在对话框工具行
+# 放一个「重启」按钮。不需要额外配置。
+- insert:
+    - id: dsh-restart
+      name: dsh-restart
