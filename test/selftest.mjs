@@ -71,6 +71,12 @@ check('describeRequestShape reports what arrived', (() => {
 	return shape.host === '127.0.0.1:50457' && shape.origin === null && shape.cookie === true
 })())
 
+// ── 宿主准入（connection.requestRejection；新宿主上该 API 被 auth 选项取代）──
+check('no connection service = no host admission', mod.hostRejection(undefined, headerless) === undefined)
+check('host admission allows (undefined)', mod.hostRejection({ requestRejection: () => undefined }, headerless) === undefined)
+check('host admission refusal is passed through', mod.hostRejection({ requestRejection: () => 401 }, headerless) === 401)
+check('host admission never throws', mod.hostRejection({ requestRejection: () => { throw new Error('boom') } }, headerless) === 500)
+
 // ── 重启脚本内容（VBScript，由 wscript 执行：GUI 宿主，没有控制台）────────
 const script = mod.windowsRestartVbs({
 	shellPid: 111,
@@ -168,6 +174,23 @@ check('cross-origin restart refused 403', crossOrigin.status === 403, JSON.strin
 
 const noConfirm = await run(fakeRequest({ method: 'POST', url: '/dsh-restart/restart', body: '{}' }))
 check('restart without confirm refused 400', noConfirm.status === 400, JSON.stringify(noConfirm.body))
+
+// ── 路由：宿主准入先于本插件判定 ───────────────────────────────────────────
+let admittedHandler = null
+mod.apply({
+	inject: (deps, fn) => fn({
+		webServer: { register: (opts) => { admittedHandler = opts.handler; return () => {} } },
+		connection: { requestRejection: () => 401 },
+		effect: () => {},
+	}),
+})
+const hostDenied = fakeResponse()
+await admittedHandler(fakeRequest({ url: '/dsh-restart/status' }), hostDenied)
+check('route refuses when host admission rejects', hostDenied.out.status === 401, JSON.stringify(hostDenied.out.body))
+
+let deniedByHostOnRestart = fakeResponse()
+await admittedHandler(fakeRequest({ method: 'POST', url: '/dsh-restart/restart', body: '{"confirm":true}' }), deniedByHostOnRestart)
+check('restart refused by host admission too', deniedByHostOnRestart.out.status === 401)
 
 const failed = results.filter((r) => !r.ok)
 console.log('\n' + (failed.length === 0 ? 'ALL PASS (' + results.length + ')' : failed.length + ' FAILED'))

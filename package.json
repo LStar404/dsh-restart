@@ -1,6 +1,6 @@
 {
   "name": "dsh-restart",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "一键重启 DSH 的插件：对话框工具行加「重启」按钮，绕开桌面版没有重启入口的问题（Electron 壳 + host 子进程）。",
   "type": "module",
   "main": "lib/index.js",

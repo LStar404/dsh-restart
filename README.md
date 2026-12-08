@@ -19,10 +19,10 @@ DSH Desktop 是「Electron 壳 + host 子进程」结构：插件树、`profile`
 
 | 半边 | 内容 |
 | --- | --- |
-| host 半 | 注册 `/dsh-restart/status`、`/dsh-restart/restart` 两条路由，只用**本机回环 + 同源 + `confirm:true`** 三个条件都满足的请求才执行 |
+| host 半 | 注册 `/dsh-restart/status`、`/dsh-restart/restart` 两条路由：先过**宿主准入**（composition 的 `connection` 服务），再要求**本机回环 + 同源 + `confirm:true`**，全部满足才执行 |
 | client 半 | 在对话框工具行左端（`conversation.input.left`）加一个「重启」按钮，点击二次确认后调用上面的接口 |
 
-重启动作由一个 **Windows 计划任务** 里的 PowerShell 脚本完成（不是普通子进程——Electron/Chromium
+重启动作由 **Windows 计划任务** 里的一段 **VBScript**（由 `wscript.exe` 执行）完成（不是普通子进程——Electron/Chromium
 的子进程在 Job Object 里，主进程一退出就可能连带被杀，那个「准备重新拉起」的助手还没跑就没了）。
 顺序是：
 
@@ -47,15 +47,25 @@ DSH Desktop 是「Electron 壳 + host 子进程」结构：插件树、`profile`
 
 ## 鉴权
 
-`POST /dsh-restart/restart` 只接受本机回环请求，并且：
+请求要过**两道**闸，任何一道拒绝都不执行。
 
+**第一道：宿主准入。** 每条请求先交给 composition 的 `connection` 服务判定：
+
+- 0.2.2-rc.1 及更早：`connection.requestRejection(req)`。它做 Host/Origin 栅栏，并要求调用方持有一个**已认证的 Peer**（登录 cookie / API token）——浏览器里随便打开的网页没有这个凭证，直接 401；Host/Origin 不对是 403。
+- 0.2.2-rc.2 起：该 API 被 `webServer.register` 的 `auth` 选项取代（默认 `required`），路由在 host 层就已经准入，插件这边自动跳过，不会重复判一次。
+
+插件对 `requestRejection` 做的是能力探测（`typeof … === 'function'`），所以同一份代码在两种宿主上都能跑；准入检查本身抛错时返回 500，既不崩也不放行。
+
+**第二道：本插件自己的判定。** `POST /dsh-restart/restart` 还要求：
+
+- 对端必须是本机回环；
 - 不能带 `X-Forwarded-For` / `Forwarded` / `X-Real-IP`（经过代理一律拒绝）；
 - `sec-fetch-site: cross-site` 直接拒绝；
 - **`Origin` 缺失 → 放行**（桌面壳的 HTTP 代理会删掉 `Origin`，而浏览器发起的跨站
   POST 一定带 `Origin`，所以这个方向伪造不了）；
 - `Origin` 存在时，必须与 `Host` 同为 http(s) 且同权威。
 
-还要求显式 `{"confirm":true}`，同一时刻只允许一个重启（重复请求 409）。
+最后还要求显式 `{"confirm":true}`，同一时刻只允许一个重启（重复请求 409）。
 
 > 上一版要求「`Host` 与 `Origin` 都缺失」才放行，结果一直 403：桌面代理删了 `Origin`，
 > 但 `fetch()` 会按 URL 把 `Host` 补回来，到达 host 的真实形态是「有 `Host`、无 `Origin`」。
